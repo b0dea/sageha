@@ -1,0 +1,609 @@
+"""The Sage Coffee integration."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+import logging
+import time
+from typing import Any
+
+import httpx
+
+from sagecoffee import SageCoffeeClient, is_read_only, refuses_remote_wake
+from sagecoffee.auth import DEFAULT_CLIENT_ID
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+    ServiceValidationError,
+)
+from homeassistant.helpers import (
+    config_validation as cv,
+    httpx_client,
+    issue_registry as ir,
+)
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util, ssl as ssl_util
+import voluptuous as vol
+
+from .const import (
+    CONF_BRAND,
+    CONF_LIVE_ACTIVITY,
+    CONF_LIVE_ACTIVITY_TARGETS,
+    CONF_MACHINE_TYPE_LEGACY,
+    CONF_NOTIFY_EVENTS,
+    CONF_NOTIFY_TARGETS,
+    CONF_REFRESH_TOKEN,
+    DOMAIN,
+    MACHINE_TYPE_SAGE,
+    PLATFORMS,
+)
+from .live_activity import SageCoffeeLiveActivity
+from .notifications import SageCoffeeNotifier
+from .pending import pending_settings
+from .machine_health import MachineHealthWatch
+from .schedule_services import async_register_schedule_services
+
+_LOGGER = logging.getLogger(__name__)
+
+# Delay before restarting a failed state stream, doubled up to the maximum
+WS_RESTART_DELAY_INITIAL = 5
+WS_RESTART_DELAY_MAX = 300
+# Raise a repair issue once the stream has been down this long, so short
+# blips that reconnect by themselves don't alert anyone.
+CONNECTION_ISSUE_AFTER = 300
+ISSUE_CONNECTION_LOST = "connection_lost"
+RAW_MESSAGES_KEPT = 50
+# A stream that worked for this long and then closed is reopened at once
+# without marking anything unavailable. One that closes sooner is a failure.
+STREAM_SETTLED_AFTER = 60
+# How long setup waits for each appliance's first report before creating entities
+FIRST_STATE_TIMEOUT = 10
+
+SERVICE_SET_WAKE_SCHEDULE = "set_wake_schedule"
+SERVICE_DISABLE_WAKE_SCHEDULE = "disable_wake_schedule"
+
+ATTR_CONFIG_ENTRY_ID = "config_entry_id"
+ATTR_SERIAL = "serial"
+ATTR_HOURS = "hours"
+ATTR_MINUTES = "minutes"
+ATTR_DAYS = "days"
+ATTR_ENABLED = "enabled"
+
+SET_WAKE_SCHEDULE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_SERIAL): cv.string,
+        vol.Required(ATTR_HOURS): vol.Range(min=0, max=23),
+        vol.Required(ATTR_MINUTES): vol.Range(min=0, max=59),
+        vol.Optional(ATTR_DAYS): [
+            vol.In(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])
+        ],
+        vol.Optional(ATTR_ENABLED, default=True): cv.boolean,
+    }
+)
+
+DISABLE_WAKE_SCHEDULE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_SERIAL): cv.string,
+    }
+)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+type SageCoffeeConfigEntry = ConfigEntry[SageCoffeeCoordinator]
+
+
+class SageCoffeeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Coordinator for managing Sage Coffee WebSocket connection and state updates."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        client: SageCoffeeClient,
+        appliances: list[dict[str, Any]],
+        config_entry: ConfigEntry,
+    ) -> None:
+        """Initialize the coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=DOMAIN,
+            update_interval=None,  # We use WebSocket push, not polling
+            config_entry=config_entry,
+        )
+        self.client = client
+        self.appliances = appliances
+        self._ws_task: asyncio.Task | None = None
+        self._states: dict[str, Any] = {}
+        # The newest WebSocket messages as received, for the diagnostics
+        # download. Setup replaces it with the one the client writes to.
+        self.raw_messages: deque[dict[str, Any]] = deque(maxlen=RAW_MESSAGES_KEPT)
+        self._all_reported = asyncio.Event()
+        # When the stream first failed (monotonic and wall clock), and whether
+        # a repair issue is showing for it.
+        self._down_since: float | None = None
+        self._down_since_wall: str | None = None
+        self._issue_raised = False
+
+    @property
+    def _issue_id(self) -> str:
+        """Return the repair issue ID for this config entry."""
+        return f"{ISSUE_CONNECTION_LOST}_{self.config_entry.entry_id}"
+
+    def _mark_connection_failed(self, err: Exception) -> None:
+        """Track how long the stream is down; raise a repair issue if too long."""
+        now = time.monotonic()
+        if self._down_since is None:
+            self._down_since = now
+            self._down_since_wall = dt_util.now().strftime("%Y-%m-%d %H:%M")
+        if self._issue_raised or now - self._down_since < CONNECTION_ISSUE_AFTER:
+            return
+        _LOGGER.error(
+            "Lost the connection to the Sage/Breville cloud since %s: %s",
+            self._down_since_wall,
+            err,
+        )
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=ISSUE_CONNECTION_LOST,
+            translation_placeholders={
+                "name": self.config_entry.title,
+                "since": self._down_since_wall or "",
+                "error": str(err) or type(err).__name__,
+            },
+        )
+        self._issue_raised = True
+
+    def _mark_connected(self) -> None:
+        """Clear the outage tracking and its repair issue."""
+        if self._issue_raised:
+            _LOGGER.info("Connection to the Sage/Breville cloud restored")
+            ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
+            self._issue_raised = False
+        self._down_since = None
+        self._down_since_wall = None
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Return the current cached state data."""
+        return self._states
+
+    def _update_state_from_device(self, state: Any) -> None:
+        """Update internal state from a DeviceState object."""
+        serial = state.serial_number
+        reported = state.reported
+        cfg_default = state.cfg_default
+        pairing = reported.get("pairing", {})
+        if not isinstance(pairing, dict):
+            pairing = {}
+        self._states[serial] = {
+            "reported_state": state.reported_state,
+            "desired_state": state.desired_state,
+            "state_report_version": state.version,
+            "reported_version": reported.get("version"),
+            "model": reported.get("model"),
+            "boiler_temps": [
+                {
+                    "id": b.id,
+                    "role": b.role,
+                    "cur_temp": b.current_temp,
+                    "temp_sp": b.target_temp,
+                }
+                for b in state.boiler_temps
+            ],
+            "single_boiler": state.is_single_boiler,
+            "grind_size": state.grind_size,
+            "theme": cfg_default.get("theme"),
+            "brightness": cfg_default.get("brightness"),
+            "work_light_brightness": cfg_default.get("work_light_brightness"),
+            "volume": cfg_default.get("vol"),
+            "idle_time": cfg_default.get("idle_time"),
+            "temperature_unit": cfg_default.get("temp_unit"),
+            "timezone": cfg_default.get("timezone"),
+            "remote_wake": pairing.get(
+                "remote_wake", cfg_default.get("remote_wake_enable")
+            ),
+            "last_paired": pairing.get("last_paired"),
+            "wake_schedule_raw": cfg_default.get("wake_schedule"),
+            "wake_schedule": state.wake_schedule,
+            "firmware": state.firmware,
+            "errors": state.errors,
+            "signal_strength": state.signal_strength,
+            "update_request": state.desired.get("REQUEST"),
+            "remote_wake_refused": refuses_remote_wake(reported),
+        }
+        self._states[serial].update(pending_settings(state.desired))
+
+    async def async_start_websocket(self) -> None:
+        """Start the WebSocket listener task."""
+        # Fetch initial state for all appliances (get_last_state is sync, run in executor)
+        for appliance in self.appliances:
+            serial = appliance.serial_number
+            try:
+                state = await self.hass.async_add_executor_job(
+                    self.client.get_last_state, serial
+                )
+                if state:
+                    self._update_state_from_device(state)
+                    _LOGGER.debug(
+                        "Got initial state for %s: %s", serial, state.reported_state
+                    )
+            except Exception as err:
+                _LOGGER.warning("Failed to get initial state for %s: %s", serial, err)
+
+        # Notify entities of initial state
+        if self._states:
+            self.async_set_updated_data(self._states)
+
+        if self._ws_task is None or self._ws_task.done():
+            self._ws_task = self.hass.async_create_background_task(
+                self._websocket_listener(),
+                name="sagecoffee_websocket",
+            )
+
+    async def _websocket_listener(self) -> None:
+        """Listen for WebSocket state updates, restarting the stream if it fails."""
+        _LOGGER.debug("Starting WebSocket listener")
+        delay = WS_RESTART_DELAY_INITIAL
+        while True:
+            started = time.monotonic()
+            delivered = False
+            try:
+                # Reconnecting is done by this loop. The library's own
+                # reconnecting retries for good without ever reporting that
+                # the connection is down or that the login was rejected.
+                async for state in self.client.tail_state(auto_reconnect=False):
+                    delivered = True
+                    _LOGGER.debug(
+                        "Received state update for %s: %s",
+                        state.serial_number,
+                        state.reported_state,
+                    )
+                    self._update_state_from_device(state)
+                    self.async_set_updated_data(self._states)
+                    self._mark_connected()
+                    delay = WS_RESTART_DELAY_INITIAL
+                    if len(self._states) >= len(self.appliances):
+                        self._all_reported.set()
+            except asyncio.CancelledError:
+                _LOGGER.debug("WebSocket listener cancelled")
+                raise
+            except Exception as exc:
+                if _is_auth_error(exc):
+                    _LOGGER.error(
+                        "Authentication failure detected, requesting re-auth: %s", exc
+                    )
+                    # Nothing arrives until the owner signs in again, so the
+                    # last values must not keep looking current.
+                    self.async_set_update_error(exc)
+                    self.config_entry.async_start_reauth(self.hass)
+                    return
+                err: Exception = exc
+            else:
+                err = ConnectionError("State stream ended")
+
+            # A connection that had been working is reopened at once and the
+            # values are kept: the first message on a new connection is the
+            # full state. If reopening fails, the path below takes over.
+            if delivered and time.monotonic() - started >= STREAM_SETTLED_AFTER:
+                _LOGGER.debug("WebSocket stream closed (%s), reopening", err)
+                continue
+
+            # Without a stream the values go stale, so mark entities unavailable
+            # until the next state report arrives.
+            self.async_set_update_error(err)
+            self._mark_connection_failed(err)
+            _LOGGER.warning(
+                "WebSocket stream failed (%s), restarting in %s s", err, delay
+            )
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, WS_RESTART_DELAY_MAX)
+
+    async def async_stop_websocket(self) -> None:
+        """Stop the WebSocket listener task."""
+        if self._ws_task and not self._ws_task.done():
+            self._ws_task.cancel()
+            try:
+                await self._ws_task
+            except asyncio.CancelledError:
+                pass
+            self._ws_task = None
+        # A stale "connection lost" issue shouldn't outlive the entry.
+        ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
+        self._issue_raised = False
+        # Clear stored states and appliances to prevent memory leaks
+        self._states.clear()
+        self.appliances.clear()
+
+    async def async_wait_for_first_states(self) -> None:
+        """
+        Wait until every appliance has reported once, or the timeout passes.
+
+        Some entities only exist for some machines (steam sensors need a second
+        boiler), which is only known from a report.
+        """
+        if len(self._states) >= len(self.appliances):
+            return
+        try:
+            async with asyncio.timeout(FIRST_STATE_TIMEOUT):
+                await self._all_reported.wait()
+        except TimeoutError:
+            _LOGGER.debug("No first report from every appliance yet, continuing")
+
+    @property
+    def controllable_appliances(self) -> list[Any]:
+        """The appliances that apply commands; a read-only model gets no controls."""
+        return [a for a in self.appliances if not is_read_only(a.model)]
+
+    def get_state(self, serial: str) -> dict[str, Any] | None:
+        """Get the current state for an appliance."""
+        return self._states.get(serial)
+
+
+def _record_raw_message(
+    raw_messages: deque[dict[str, Any]], message: dict[str, Any]
+) -> None:
+    """Keep a WebSocket message for the diagnostics download."""
+    # Keep-alive replies arrive twice a minute and would push the reports out.
+    if message.get("messageType") == "pong":
+        return
+    raw_messages.append({"received": dt_util.utcnow().isoformat(), "message": message})
+
+
+def _is_auth_error(err: Exception) -> bool:
+    """Return True if the exception indicates an authentication failure."""
+    if isinstance(err, httpx.HTTPStatusError) and err.response.status_code in (
+        400,
+        401,
+        403,
+    ):
+        return True
+    if isinstance(err, ValueError) and "token" in str(err).lower():
+        return True
+    return False
+
+
+async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
+    """Set up the Sage Coffee integration."""
+    async def set_wake_schedule(call: ServiceCall) -> ServiceResponse:
+        """Set wake schedule for an appliance."""
+        serial = call.data.get(ATTR_SERIAL)
+        hours = call.data.get(ATTR_HOURS)
+        minutes = call.data.get(ATTR_MINUTES)
+        days = call.data.get(ATTR_DAYS)
+        enabled = call.data.get(ATTR_ENABLED, True)
+
+        # Find the config entry with this appliance
+        entry: SageCoffeeConfigEntry | None = None
+        for config_entry in hass.config_entries.async_entries(DOMAIN):
+            if config_entry.state is not ConfigEntryState.LOADED:
+                continue
+            coordinator: SageCoffeeCoordinator = config_entry.runtime_data
+            if any(a.serial_number == serial for a in coordinator.appliances):
+                entry = config_entry
+                break
+
+        if not entry:
+            raise ServiceValidationError(f"Appliance {serial} not found")
+
+        coordinator = entry.runtime_data
+
+        try:
+            # Build cron expression: "minute hour * * days-of-week"
+            # API expects numeric days: 1=Mon, 2=Tue, ..., 7=Sun
+            day_to_num = {
+                "mon": "1", "tue": "2", "wed": "3", "thu": "4",
+                "fri": "5", "sat": "6", "sun": "7",
+            }
+            if days:
+                days_of_week = ",".join(day_to_num[d] for d in days)
+            else:
+                days_of_week = "*"
+            cron = f"{minutes} {hours} * * {days_of_week}"
+
+            # Merges into the appliance's existing schedules: one with the
+            # same cron is updated, anything else is appended.
+            await coordinator.client.set_wake_schedule(
+                cron=cron,
+                enabled=enabled,
+                serial=serial,
+            )
+        except Exception as err:
+            raise HomeAssistantError(f"Failed to set wake schedule: {err}") from err
+
+        return None
+
+    async def disable_wake_schedule(call: ServiceCall) -> ServiceResponse:
+        """Disable wake schedule for an appliance."""
+        serial = call.data.get(ATTR_SERIAL)
+
+        # Find the config entry with this appliance
+        entry: SageCoffeeConfigEntry | None = None
+        for config_entry in hass.config_entries.async_entries(DOMAIN):
+            if config_entry.state is not ConfigEntryState.LOADED:
+                continue
+            coordinator: SageCoffeeCoordinator = config_entry.runtime_data
+            if any(a.serial_number == serial for a in coordinator.appliances):
+                entry = config_entry
+                break
+
+        if not entry:
+            raise ServiceValidationError(f"Appliance {serial} not found")
+
+        coordinator = entry.runtime_data
+
+        try:
+            # Turns every schedule off but keeps it, since the device ignores
+            # an empty wake_schedule list.
+            await coordinator.client.disable_wake_schedule(serial=serial)
+        except Exception as err:
+            raise HomeAssistantError(f"Failed to disable wake schedule: {err}") from err
+
+        return None
+
+    # Register services
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_WAKE_SCHEDULE,
+        set_wake_schedule,
+        schema=SET_WAKE_SCHEDULE_SCHEMA,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DISABLE_WAKE_SCHEDULE,
+        disable_wake_schedule,
+        schema=DISABLE_WAKE_SCHEDULE_SCHEMA,
+    )
+    async_register_schedule_services(hass)
+
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Migrate an old config entry to the current schema."""
+    _LOGGER.debug("Migrating configuration from version %s", entry.version)
+
+    if entry.version > 2:
+        # Downgraded from a newer version of the integration, nothing we can do
+        return False
+
+    if entry.version == 1:
+        # Version 1 stored the brand under "machine_type" (renamed in 1.3.0).
+        # Entries created before the rename leave "brand" unset, which used to
+        # send a None app identifier to the API and fail with an opaque error.
+        data = {**entry.data}
+        brand = (
+            data.pop(CONF_MACHINE_TYPE_LEGACY, None)
+            or data.get(CONF_BRAND)
+            or MACHINE_TYPE_SAGE
+        )
+        data[CONF_BRAND] = brand
+
+        hass.config_entries.async_update_entry(entry, data=data, version=2)
+        _LOGGER.debug("Migrated config entry to version 2 with brand %s", brand)
+
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: SageCoffeeConfigEntry) -> bool:
+    """Set up Sage Coffee from a config entry."""
+    refresh_token = entry.data.get(CONF_REFRESH_TOKEN)
+
+    if not refresh_token:
+        raise ConfigEntryAuthFailed("No refresh token available")
+
+    # Get Home Assistant's pre-configured httpx client and SSL context
+    http_client = httpx_client.get_async_client(hass)
+    # Run SSL context creation in executor to avoid blocking the event loop
+    # (load_verify_locations performs blocking I/O loading certificate bundles)
+    ssl_context = await hass.async_add_executor_job(ssl_util.client_context)
+
+    brand = entry.data.get(CONF_BRAND) or MACHINE_TYPE_SAGE
+
+    # The client exists before the coordinator, so the messages it records are
+    # kept here and handed to the coordinator below.
+    raw_messages: deque[dict[str, Any]] = deque(maxlen=RAW_MESSAGES_KEPT)
+
+    client = SageCoffeeClient(
+        client_id=DEFAULT_CLIENT_ID,
+        refresh_token=refresh_token,
+        app=brand,
+        httpx_client=http_client,
+        ssl_context=ssl_context,
+        on_raw_message=lambda message: _record_raw_message(raw_messages, message),
+    )
+    await client.__aenter__()
+
+    try:
+        # Discover appliances
+        appliances = await client.list_appliances()
+
+    # Home Assistant control-flow exceptions describe what actually happened, so
+    # let them through untouched rather than relabelling them as connectivity
+    # failures (see #56).
+    except (ConfigEntryNotReady, ConfigEntryAuthFailed):
+        await client.__aexit__(None, None, None)
+        raise
+    except Exception as err:
+        await client.__aexit__(None, None, None)
+        if _is_auth_error(err):
+            raise ConfigEntryAuthFailed("The saved login was rejected") from err
+        _LOGGER.error(
+            "Failed to connect to Sage Coffee API: %s: %s", type(err).__name__, err
+        )
+        raise ConfigEntryNotReady from err
+
+    # An empty list is a successful response, not a connection failure, so it is
+    # checked outside the handler above and reported as its own condition.
+    if not appliances:
+        _LOGGER.error(
+            "No appliances found for brand '%s'. This usually means the selected "
+            "brand does not match the account the machine is paired to - check "
+            "which app (Sage or Breville) the machine was set up in and "
+            "reconfigure the integration if it differs",
+            brand,
+        )
+        await client.__aexit__(None, None, None)
+        raise ConfigEntryNotReady(f"No appliances found for brand '{brand}'")
+
+    _LOGGER.debug("Found %d appliances", len(appliances))
+
+    # Create coordinator
+    coordinator = SageCoffeeCoordinator(hass, client, appliances, entry)
+    coordinator.raw_messages = raw_messages
+
+    # Store coordinator in entry runtime data
+    entry.runtime_data = coordinator
+
+    # Start WebSocket listener
+    await coordinator.async_start_websocket()
+    await coordinator.async_wait_for_first_states()
+
+    # Set up platforms
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Mirror warm-up on mobile devices when enabled in the integration options
+    if entry.options.get(CONF_LIVE_ACTIVITY) and entry.options.get(
+        CONF_LIVE_ACTIVITY_TARGETS
+    ):
+        live_activity = SageCoffeeLiveActivity(hass, coordinator, entry.options)
+        live_activity.async_start()
+        entry.async_on_unload(live_activity.async_stop)
+
+    # Each follows the machine's reports from now on, starting with the current one.
+    health = MachineHealthWatch(hass, coordinator)
+    entry.async_on_unload(health.async_clear)
+    followers: list[MachineHealthWatch | SageCoffeeNotifier] = [health]
+    if entry.options.get(CONF_NOTIFY_TARGETS) and entry.options.get(CONF_NOTIFY_EVENTS):
+        followers.append(SageCoffeeNotifier(hass, coordinator, entry.options))
+    for follower in followers:
+        entry.async_on_unload(coordinator.async_add_listener(follower.async_update))
+        follower.async_update()
+
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: SageCoffeeConfigEntry) -> bool:
+    """Unload a config entry."""
+    coordinator: SageCoffeeCoordinator = entry.runtime_data
+
+    # Stop WebSocket
+    await coordinator.async_stop_websocket()
+
+    # Close client
+    try:
+        await coordinator.client.__aexit__(None, None, None)
+    except Exception as err:
+        _LOGGER.warning("Error closing client: %s", err)
+
+    # Unload platforms
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

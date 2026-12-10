@@ -1,0 +1,286 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sage Coffee",
+        "description": "Choose how to authenticate with your Sage/Breville account.",
+        "menu_options": {
+          "password": "Sign in with email and password",
+          "token": "Use refresh token (advanced)"
+        }
+      },
+      "reauth": {
+        "title": "Re-authenticate Sage Coffee",
+        "description": "Your Sage/Breville credentials need to be updated to restore the connection.",
+        "menu_options": {
+          "reauth_password": "Sign in with email and password",
+          "reauth_token": "Use refresh token (advanced)"
+        }
+      },
+      "reauth_password": {
+        "title": "Re-authenticate Sage Coffee",
+        "description": "Enter your Sage/Breville account credentials.",
+        "data": {
+          "username": "Email",
+          "password": "Password",
+          "brand": "Brand"
+        }
+      },
+      "reauth_token": {
+        "title": "Re-authenticate Sage Coffee",
+        "description": "If you already have a refresh token from sagectl, paste it here.\n\nTo get a token, run:\n`{bootstrap_command}`",
+        "data": {
+          "refresh_token": "Refresh Token",
+          "brand": "Brand"
+        }
+      },
+      "password": {
+        "title": "Sign in to Sage/Breville",
+        "description": "Enter your Sage/Breville account credentials.",
+        "data": {
+          "username": "Email",
+          "password": "Password",
+          "brand": "Brand"
+        }
+      },
+      "token": {
+        "title": "Use Refresh Token",
+        "description": "If you already have a refresh token from sagectl, paste it here.\n\nTo get a token, run:\n`{bootstrap_command}`",
+        "data": {
+          "refresh_token": "Refresh Token",
+          "brand": "Brand"
+        }
+      },
+      "mfa": {
+        "title": "Two-step verification",
+        "description": "Your account has two-step verification enabled. Enter the code from your authenticator app.",
+        "data": {
+          "otp": "Verification code"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid authentication. Please check your credentials.",
+      "cannot_connect": "Unable to connect to Sage/Breville servers.",
+      "unknown": "An unexpected error occurred.",
+      "invalid_mfa_code": "The verification code was not accepted. Please try again."
+    },
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "reauth_successful": "Re-authentication was successful.",
+      "wrong_account": "That is a different Sage/Breville account. Sign in with the account this integration was set up with."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "machine_state": {
+        "name": "State"
+      },
+      "brew_temperature": {
+        "name": "Brew Temperature"
+      },
+      "brew_target": {
+        "name": "Brew Target Temperature"
+      },
+      "steam_temperature": {
+        "name": "Steam Temperature"
+      },
+      "steam_target": {
+        "name": "Steam Target Temperature"
+      },
+      "grind_size": {
+        "name": "Grind Size"
+      },
+      "auto_off": {
+        "name": "Auto-off Time"
+      },
+      "firmware_version": {
+        "name": "Firmware Version"
+      },
+      "firmware_mcu0": {
+        "name": "MCU Firmware Version"
+      },
+      "firmware_ota_service": {
+        "name": "OTA Service Version"
+      },
+      "firmware_sompro_image": {
+        "name": "SOM Image Version"
+      },
+      "wake_schedule_next": {
+        "name": "Next Wake Time"
+      },
+      "wake_schedule": {
+        "name": "Wake Schedule"
+      },
+      "temperature_unit": {
+        "name": "Temperature Unit"
+      },
+      "timezone": {
+        "name": "Timezone"
+      },
+      "remote_wake": {
+        "name": "Remote Wake"
+      },
+      "last_paired": {
+        "name": "Last Paired"
+      },
+      "state_report_version": {
+        "name": "State Report Version"
+      },
+      "errors_count": {
+        "name": "Errors Count"
+      },
+      "signal_strength": {
+        "name": "Wi-Fi Signal Strength"
+      },
+      "warm_up_progress": {
+        "name": "Warm-up progress"
+      },
+      "ready_at": {
+        "name": "Ready at"
+      },
+      "last_warm_up": {
+        "name": "Last warm-up"
+      },
+      "firmware_update": {
+        "name": "Firmware update",
+        "state": {
+          "none": "None",
+          "waiting_for_approval": "Waiting for approval on the machine",
+          "updating": "Updating",
+          "cancelled": "Cancelled",
+          "failed": "Failed"
+        }
+      }
+    },
+    "binary_sensor": {
+      "low_water": {
+        "name": "Low Water"
+      }
+    },
+    "switch": {
+      "power": {
+        "name": "Power"
+      }
+    },
+    "light": {
+      "work_light": {
+        "name": "Work Light"
+      }
+    },
+    "number": {
+      "display_brightness": {
+        "name": "Display Brightness"
+      },
+      "volume_level": {
+        "name": "Volume"
+      }
+    },
+    "select": {
+      "color_theme": {
+        "name": "Color Theme"
+      },
+      "auto_off_after": {
+        "name": "Auto-off after",
+        "state": {
+          "5": "5 minutes",
+          "10": "10 minutes",
+          "15": "15 minutes",
+          "20": "20 minutes"
+        }
+      },
+      "screen_temperature_unit": {
+        "name": "Screen temperature unit",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      }
+    },
+    "text": {
+      "appliance_name": {
+        "name": "Appliance Name"
+      }
+    },
+    "button": {
+      "test_live_activity": {
+        "name": "Test Live Activity"
+      }
+    },
+    "event": {
+      "machine_event": {
+        "name": "Machine event",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "ready": "Ready to brew",
+              "turned_on": "Switched on",
+              "turned_off": "Switched off",
+              "water_low": "Water low",
+              "fault": "Fault"
+            }
+          }
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Notifications",
+        "description": "Phone notifications for what the machine does, and the warm-up Live Activity (iOS) or Live Update (Android) in the Home Assistant companion app. The Live Activity requires iOS 17.2 or later, or Android 16 or later.",
+        "data": {
+          "live_activity": "Show warm-up Live Activity",
+          "live_activity_targets": "Devices",
+          "live_activity_dismiss_minutes": "Keep \"Ready\" visible for",
+          "live_activity_update_seconds": "Update every",
+          "live_activity_show_steam": "Show steam boiler temperature",
+          "notify_targets": "Send notifications to",
+          "notify_events": "Notify when"
+        },
+        "data_description": {
+          "live_activity": "Starts when the machine begins warming up and shows progress towards the brew temperature.",
+          "live_activity_targets": "Companion app devices to show the Live Activity on.",
+          "live_activity_dismiss_minutes": "How long the activity stays after the machine is ready. 0 ends it immediately.",
+          "live_activity_update_seconds": "0 (default) shows each temperature report from the machine straight away (about every 15 seconds while warming up). Raise it only if iOS starts delaying updates.",
+          "live_activity_show_steam": "On dual boiler machines, show the steam boiler temperature on a second line.",
+          "notify_targets": "Any of Home Assistant's notifiers: companion app devices, or services such as Telegram. Leave empty for no notifications.",
+          "notify_events": "The machine events that send a notification. The same events fire the machine's event entity, for automations."
+        }
+      }
+    },
+    "error": {
+      "no_targets": "Select at least one device to show the Live Activity on."
+    }
+  },
+  "exceptions": {
+    "no_live_activity_targets": {
+      "message": "Choose at least one device for the Live Activity in the integration's options first."
+    }
+  },
+  "issues": {
+    "connection_lost": {
+      "title": "Sage Coffee lost its connection to the cloud",
+      "description": "{name} hasn't been able to reach the Sage/Breville cloud since {since}, so its entities are unavailable.\n\nLast error: `{error}`\n\nThe integration keeps reconnecting by itself, and this message disappears once the connection is back. If it persists, check that Home Assistant has internet access and can reach `iot-api-ws.breville.com`, and that the machine shows as online in the Sage/Breville app."
+    },
+    "remote_power_off": {
+      "title": "{name} cannot be switched on remotely",
+      "description": "{name} reports that remote power-on is switched off. It can still be switched off from Home Assistant, but it ignores a power-on, so the power switch, wake automations and voice assistants cannot turn it on.\n\nOn an Oracle Dual Boiler this follows the region chosen on the machine's own screen: in a region where the Sage/Breville app is not offered, the machine stays linked but will not switch on remotely. Choose a region where the app is offered. If the machine's clock must match yours, pick one in your time zone: the machine takes its time zone from the region.\n\nThis message disappears once the machine reports remote power-on as allowed again."
+    },
+    "clock_differs": {
+      "title": "{name} is set to another time zone",
+      "description": "{name} keeps its clock in the time zone `{machine_zone}`, while Home Assistant is in `{home_zone}`, and the two do not show the same time all year. The machine's wake schedules run on its own clock, so they start at a different hour than the one shown here.\n\nIn a region where the Sage/Breville app is offered, the machine takes its time zone from the region chosen on its screen and ignores one sent through the cloud. Choose a region that shares your clock. If none does, link the machine again: the link request carries a time zone, and the machine keeps it until the region is next changed.\n\nThis message disappears once the two clocks agree."
+    }
+  },
+  "selector": {
+    "notify_events": {
+      "options": {
+        "ready": "The machine is ready to brew",
+        "turned_on": "The machine is switched on",
+        "turned_off": "The machine is switched off",
+        "water_low": "The water tank needs refilling",
+        "fault": "The machine reports a fault"
+      }
+    }
+  }
+}

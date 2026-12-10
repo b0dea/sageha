@@ -1,0 +1,11 @@
+{
+  "domain": "sagecoffee",
+  "name": "Sage Coffee",
+  "codeowners": ["@b0dea"],
+  "config_flow": true,
+  "documentation": "https://github.com/b0dea/sageha",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/b0dea/sageha/issues",
+  "requirements": ["git+https://github.com/b0dea/sagecoffee@22b53d3b0bcaf00997bc1fa1ee3ba3bfe7c64d79#sagecoffee==0.7.0"],
+  "version": "1.8.0"
+}

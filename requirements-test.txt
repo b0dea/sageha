@@ -1,0 +1,3 @@
+pytest-homeassistant-custom-component
+pytest-cov
+sagecoffee @ git+https://github.com/b0dea/sagecoffee@22b53d3b0bcaf00997bc1fa1ee3ba3bfe7c64d79

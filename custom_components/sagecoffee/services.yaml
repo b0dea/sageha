@@ -1,0 +1,100 @@
+set_wake_schedule:
+  name: Set wake schedule
+  description: >-
+    Add or update an automatic wake schedule for the appliance. Existing
+    schedules are kept; a schedule with the same time and days is updated.
+  fields:
+    serial:
+      name: Appliance serial
+      description: The serial number of the target appliance
+      example: YOUR_SERIAL_NUMBER
+      required: true
+      selector:
+        text:
+    hours:
+      name: Hour (0-23)
+      description: 24-hour clock hour when the appliance should wake
+      example: 7
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 23
+          mode: box
+    minutes:
+      name: Minute (0-59)
+      description: Minute when the appliance should wake
+      example: 30
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 59
+          mode: box
+    days:
+      name: Days of week
+      description: "Days to run as a list (mon, tue, wed, thu, fri, sat, sun). If omitted, runs every day."
+      required: false
+      selector:
+        object:
+    enabled:
+      name: Enabled
+      description: Enable or disable the wake schedule
+      required: false
+      default: true
+      selector:
+        boolean:
+
+disable_wake_schedule:
+  name: Disable wake schedule
+  description: Disable the automatic wake schedule for the appliance.
+  fields:
+    serial:
+      name: Appliance serial
+      description: The serial number of the target appliance
+      example: YOUR_SERIAL_NUMBER
+      required: true
+      selector:
+        text:
+
+remove_wake_schedule:
+  name: Remove wake schedule
+  description: >-
+    Delete a wake schedule from the appliance. Give the time (and the days, if
+    it does not run every day) of the schedule to delete, or no time at all to
+    delete every schedule. To keep a schedule but stop it running, use Disable
+    wake schedule or set it again with Enabled off.
+  fields:
+    serial:
+      name: Appliance serial
+      description: The serial number of the target appliance. Not needed when there is only one.
+      example: YOUR_SERIAL_NUMBER
+      required: false
+      selector:
+        text:
+    hours:
+      name: Hour (0-23)
+      description: Hour of the schedule to delete. Leave out, with the minute, to delete every schedule.
+      example: 7
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 23
+          mode: box
+    minutes:
+      name: Minute (0-59)
+      description: Minute of the schedule to delete
+      example: 30
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 59
+          mode: box
+    days:
+      name: Days of week
+      description: "Days of the schedule to delete, as a list (mon, tue, wed, thu, fri, sat, sun). Leave out for a schedule that runs every day."
+      required: false
+      selector:
+        object:

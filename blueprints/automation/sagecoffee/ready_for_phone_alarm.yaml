@@ -1,0 +1,98 @@
+blueprint:
+  name: Sage Coffee - ready when my phone alarm rings
+  description: >-
+    Switches the coffee machine on so that it is ready when the next alarm on
+    your phone goes off. Uses the "Next alarm" sensor of the Home Assistant
+    companion app, so it follows whatever alarm you set, including none on a
+    day off.
+  domain: automation
+  source_url: https://github.com/b0dea/sageha/blob/main/blueprints/automation/sagecoffee/ready_for_phone_alarm.yaml
+  input:
+    power_switch:
+      name: Power switch
+      description: The machine's Power switch.
+      selector:
+        entity:
+          filter:
+            - integration: sagecoffee
+              domain: switch
+    next_alarm:
+      name: Next alarm sensor
+      description: >-
+        The phone's "Next alarm" sensor from the companion app. On Android,
+        enable it under the app's sensor settings. iOS does not share alarms
+        with apps; use the "ready by a set time" blueprint there.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: timestamp
+    last_warm_up:
+      name: Last warm-up sensor
+      description: The machine's "Last warm-up" sensor.
+      selector:
+        entity:
+          filter:
+            - integration: sagecoffee
+              domain: sensor
+              device_class: duration
+    margin_minutes:
+      name: Margin
+      description: Extra minutes on top of the last warm-up.
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 30
+          unit_of_measurement: min
+    fallback_minutes:
+      name: Lead time when no warm-up has been measured yet
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 60
+          unit_of_measurement: min
+    only_if:
+      name: Only if
+      description: Optional conditions, for example you are home.
+      default: []
+      selector:
+        condition:
+
+mode: single
+
+variables:
+  next_alarm: !input next_alarm
+  margin_minutes: !input margin_minutes
+  fallback_minutes: !input fallback_minutes
+  last_warm_up: !input last_warm_up
+  # The sensor's state is in the unit it is shown in, minutes unless changed.
+  lead_seconds: >-
+    {% set value = states(last_warm_up) | float(0) %}
+    {% set unit = state_attr(last_warm_up, 'unit_of_measurement') %}
+    {% set measured = (value * 60) if unit == 'min' else ((value * 3600) if unit == 'h' else value) %}
+    {{ (measured if measured > 0 else fallback_minutes * 60) + margin_minutes * 60 }}
+
+trigger:
+  - platform: time_pattern
+    minutes: "/1"
+
+# Acts in one minute only, the one the lead time starts in, so a machine
+# switched off by hand afterwards stays off.
+condition:
+  - condition: template
+    value_template: >-
+      {% set alarm = states(next_alarm) | as_datetime %}
+      {% set start = alarm - timedelta(seconds=lead_seconds | float) if alarm else none %}
+      {{ start is not none and start <= now() < start + timedelta(minutes=1) }}
+  - condition: state
+    entity_id: !input power_switch
+    state: "off"
+  - condition: and
+    conditions: !input only_if
+
+action:
+  - service: switch.turn_on
+    target:
+      entity_id: !input power_switch

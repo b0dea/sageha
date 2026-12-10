@@ -1,0 +1,60 @@
+"""Constants for the Sage Coffee integration."""
+
+from sagecoffee import APP_BREVILLE, APP_LELIT, APP_SAGE
+
+DOMAIN = "sagecoffee"
+
+# Configuration keys
+CONF_REFRESH_TOKEN = "refresh_token"
+CONF_BRAND = "brand"
+
+# Legacy configuration keys (migrated on setup)
+CONF_MACHINE_TYPE_LEGACY = "machine_type"
+
+# Machine type values (the brand's app identifier)
+MACHINE_TYPE_SAGE = APP_SAGE
+MACHINE_TYPE_BREVILLE = APP_BREVILLE
+MACHINE_TYPE_LELIT = APP_LELIT
+
+# Brand choices offered in the config flow
+BRAND_OPTIONS = [
+    {"label": "Sage", "value": MACHINE_TYPE_SAGE},
+    {"label": "Breville", "value": MACHINE_TYPE_BREVILLE},
+    {"label": "Lelit", "value": MACHINE_TYPE_LELIT},
+]
+
+# Options (Settings > Devices & services > Sage Coffee > Configure)
+CONF_LIVE_ACTIVITY = "live_activity"
+CONF_LIVE_ACTIVITY_TARGETS = "live_activity_targets"
+CONF_LIVE_ACTIVITY_DISMISS = "live_activity_dismiss_minutes"
+CONF_LIVE_ACTIVITY_INTERVAL = "live_activity_update_seconds"
+CONF_LIVE_ACTIVITY_STEAM = "live_activity_show_steam"
+
+# Defaults
+DEFAULT_NAME = "Sage Coffee"
+DEFAULT_LIVE_ACTIVITY_DISMISS = 5
+DEFAULT_LIVE_ACTIVITY_INTERVAL = 0
+
+# State mappings
+STATE_READY = "ready"
+STATE_WARMING = "warming"
+STATE_ASLEEP = "asleep"
+
+# Sensor types
+SENSOR_STATE = "state"
+SENSOR_BREW_TEMP = "brew_temp"
+SENSOR_BREW_TARGET = "brew_target"
+SENSOR_STEAM_TEMP = "steam_temp"
+SENSOR_STEAM_TARGET = "steam_target"
+SENSOR_THEME = "theme"
+SENSOR_BRIGHTNESS = "brightness"
+SENSOR_GRIND_SIZE = "grind_size"
+SENSOR_VOLUME = "volume"
+SENSOR_AUTO_OFF = "auto_off"
+
+# Platforms
+PLATFORMS = ["switch", "sensor", "text", "select", "number", "light", "button", "binary_sensor", "event"]
+
+# Options: notifications for machine events
+CONF_NOTIFY_TARGETS = "notify_targets"
+CONF_NOTIFY_EVENTS = "notify_events"

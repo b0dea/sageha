@@ -1,0 +1,60 @@
+blueprint:
+  name: Sage Coffee - switch off when nobody is home
+  description: >-
+    Switches the coffee machine off once everybody has been away for a while,
+    without waiting for the machine's own auto-off.
+  domain: automation
+  source_url: https://github.com/b0dea/sageha/blob/main/blueprints/automation/sagecoffee/off_when_nobody_home.yaml
+  input:
+    power_switch:
+      name: Power switch
+      description: The machine's Power switch.
+      selector:
+        entity:
+          filter:
+            - integration: sagecoffee
+              domain: switch
+    people:
+      name: People
+      description: The machine is switched off when none of them is home.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: person
+    away_minutes:
+      name: Away for
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 120
+          unit_of_measurement: min
+
+mode: restart
+
+variables:
+  people: !input people
+
+trigger:
+  # "to: ~" fires on a change of state only. Without it every location update
+  # of somebody who is away would restart the wait below.
+  - platform: state
+    entity_id: !input people
+    to: ~
+  - platform: state
+    entity_id: !input power_switch
+    to: "on"
+
+condition:
+  - condition: template
+    value_template: "{{ people | select('is_state', 'home') | list | count == 0 }}"
+
+action:
+  - delay:
+      minutes: !input away_minutes
+  - condition: template
+    value_template: "{{ people | select('is_state', 'home') | list | count == 0 }}"
+  - service: switch.turn_off
+    target:
+      entity_id: !input power_switch
