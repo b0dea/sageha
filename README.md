@@ -32,7 +32,17 @@ This integration uses the [sagecoffee](https://github.com/b0dea/sagecoffee) libr
 - Sage/Breville Oracle Dual Boiler (BES995): state, temperatures, settings and remote power
 - Sage/Breville Oracle Jet (BES985): sensors only. The Jet's Wi-Fi is for firmware updates and it ignores commands, so no power switch or settings are created for it
 
-The machine must already be paired with a Sage/Breville account. The Sage+ Coffee / Breville+ Coffee app does that by scanning the QR code under **Settings → Connectivity → Connect to app** on the machine. If the app is not offered in your country, `sagectl pair` from the [sagecoffee](https://github.com/b0dea/sagecoffee/blob/main/docs/pairing.md) library does the same from a computer with Bluetooth.
+## Before you start: link the machine to an account
+
+The integration only sees a machine that is linked ("paired") to a Sage/Breville account.
+
+| Your situation | What to do |
+| --- | --- |
+| The Sage+ Coffee or Breville+ Coffee app is in your app store | Link the machine with the app: it scans the QR code under **Settings → Connectivity → Connect to app** on the machine. Then install this integration. |
+| The app is not in your app store | Follow the [step-by-step guide](https://github.com/b0dea/sagecoffee/blob/main/docs/pairing.md#step-by-step): create an account on the brand's website, set the machine's region to a country where the app is offered, and link it from a computer with Bluetooth using `sagectl pair`. Then install this integration. |
+| The machine is linked, but "on" does nothing, or its clock is wrong | The region on the machine. See [Repairs](#repairs) and the guide's [troubleshooting table](https://github.com/b0dea/sagecoffee/blob/main/docs/pairing.md#if-something-goes-wrong). |
+
+The region matters even after linking: it decides whether the machine obeys a remote power-on, and it sets the machine's clock. Choose a country where the app is offered and that shares your time zone, and leave it there.
 
 ## Installation
 
