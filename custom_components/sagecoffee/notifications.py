@@ -50,9 +50,21 @@ def _readable_fault(fault: str | None) -> str:
     return words[0].upper() + words[1:].lower()
 
 
+def _duration(seconds: float) -> str:
+    """Write a warm-up time the way it is said: "45 s", "4 min", "4 min 30 s"."""
+    minutes, rest = divmod(round(seconds), 60)
+    parts = [f"{minutes} min"] if minutes else []
+    if rest or not minutes:
+        parts.append(f"{rest} s")
+    return " ".join(parts)
+
+
 def _message(event: MachineEvent) -> str:
     if event.type == EVENT_FAULT:
         return f"The machine reports a fault: {_readable_fault(event.fault)}."
+    # A warm-up under a second is a machine that was already hot.
+    if event.type == EVENT_READY and event.warm_up_seconds and event.warm_up_seconds >= 1:
+        return f"Ready to brew. Heated up in {_duration(event.warm_up_seconds)}."
     return MESSAGES[event.type]
 
 

@@ -109,7 +109,7 @@ The integration can send a notification when something happens on the machine. G
 
 | Event | Sent when |
 | --- | --- |
-| The machine is ready to brew | It finishes heating after being switched on |
+| The machine is ready to brew | It finishes heating after being switched on. The message says how long the warm-up took, for example "Ready to brew. Heated up in 4 min 30 s." |
 | The machine is switched on | It leaves sleep, by any route: its own button, a wake schedule, Home Assistant |
 | The machine is switched off | It goes to sleep, including its own auto-off |
 | The water tank needs refilling | It reports a low-water or empty-tank fault |
@@ -120,6 +120,7 @@ Each kind of event replaces its own earlier notification, and tapping one opens 
 Things worth knowing:
 
 - Nothing is sent for the state the machine is in when Home Assistant starts. Only changes seen after that count.
+- The warm-up time is left out when it was not seen from start to end: Home Assistant started in the middle of it, the machine dropped off the cloud during it, or the machine was already hot.
 - A machine that drops off the cloud and comes back in the same state sends nothing.
 - "Ready" and the Live Activity overlap: with both on, a companion app device shows both.
 - Events arrive through the vendor's cloud, usually within seconds.
@@ -175,7 +176,7 @@ Settings can only be changed while the machine is on, so these are unavailable w
 
 | Entity        | Description                                                                 |
 | ------------- | --------------------------------------------------------------------------- |
-| Machine event | Fires `ready`, `turned_on`, `turned_off`, `water_low` or `fault` as they happen. A `fault` event carries the fault's name or code in its `fault` attribute |
+| Machine event | Fires `ready`, `turned_on`, `turned_off`, `water_low` or `fault` as they happen. A `fault` event carries the fault's name or code in its `fault` attribute, and a `ready` event the length of the warm-up in `warm_up_seconds` when it was measured |
 
 ### Binary Sensors
 

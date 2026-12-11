@@ -59,6 +59,9 @@ class SageCoffeeMachineEvent(SageCoffeeEntity, EventEntity):
         if state is None:
             return
         for event in self._tracker.update(self._serial, state):
-            self._trigger_event(
-                event.type, {"fault": event.fault} if event.fault else None
-            )
+            details: dict[str, Any] = {}
+            if event.fault:
+                details["fault"] = event.fault
+            if event.warm_up_seconds is not None:
+                details["warm_up_seconds"] = round(event.warm_up_seconds)
+            self._trigger_event(event.type, details or None)

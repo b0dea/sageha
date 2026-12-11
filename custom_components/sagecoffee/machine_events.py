@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
+
+from homeassistant.util import dt as dt_util
 
 from sagecoffee import LOW_WATER_CODES
 
@@ -37,10 +40,16 @@ _ON_STATES = (STATE_WARMING, STATE_READY)
 
 @dataclass(frozen=True)
 class MachineEvent:
-    """One thing that happened. ``fault`` names the fault of an EVENT_FAULT."""
+    """One thing that happened.
+
+    ``fault`` names the fault of an EVENT_FAULT. ``warm_up_seconds`` is how
+    long the warm-up before an EVENT_READY took, when it was seen from start
+    to end.
+    """
 
     type: str
     fault: str | None = None
+    warm_up_seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +59,8 @@ class _Seen:
     state: str | None
     water_low: bool
     faults: frozenset[str]
+    # When the warm-up under way began, if that moment was seen.
+    warming_since: datetime | None = None
 
 
 class MachineEventTracker:
@@ -66,6 +77,8 @@ class MachineEventTracker:
         """
         before = self._seen.get(serial)
         now = self._read(state, before)
+        if before is not None and now.state == STATE_WARMING != before.state:
+            now = replace(now, warming_since=dt_util.utcnow())
         self._seen[serial] = now
         if before is None:
             return []
@@ -76,7 +89,12 @@ class MachineEventTracker:
         if now.state in _ON_STATES and before.state == STATE_ASLEEP:
             events.append(MachineEvent(EVENT_TURNED_ON))
         if now.state == STATE_READY and before.state in (STATE_ASLEEP, STATE_WARMING):
-            events.append(MachineEvent(EVENT_READY))
+            took = (
+                (dt_util.utcnow() - before.warming_since).total_seconds()
+                if before.warming_since
+                else None
+            )
+            events.append(MachineEvent(EVENT_READY, warm_up_seconds=took))
         if now.state == STATE_ASLEEP and before.state in _ON_STATES:
             events.append(MachineEvent(EVENT_TURNED_OFF))
         if now.water_low and not before.water_low:
@@ -95,11 +113,14 @@ class MachineEventTracker:
         # so what it comes back as is compared with what it was before.
         reported = state.get("reported_state")
         power = reported if reported in (STATE_ASLEEP, *_ON_STATES) else known.state
+        # A warm-up stays timed only while every report shows it still going:
+        # after a gap, the moment it ended is no longer known.
+        warming_since = known.warming_since if reported == STATE_WARMING else None
         errors = state.get("errors")
         if not isinstance(errors, list):
             # No readable fault list: keep what was known, so the next readable
             # one is compared with the last readable one.
-            return replace(known, state=power)
+            return replace(known, state=power, warming_since=warming_since)
         return _Seen(
             power,
             any(error.code in LOW_WATER_CODES for error in errors),
@@ -108,4 +129,5 @@ class MachineEventTracker:
                 for error in errors
                 if error.readable and error.code not in LOW_WATER_CODES
             ),
+            warming_since,
         )

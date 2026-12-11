@@ -1,10 +1,12 @@
 """Tests for machine events: the event entity and the phone notifications."""
 
 import asyncio
+from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -23,7 +25,11 @@ from custom_components.sagecoffee.const import (
     DOMAIN,
     MACHINE_TYPE_SAGE,
 )
-from custom_components.sagecoffee.machine_events import MachineEventTracker
+from custom_components.sagecoffee.machine_events import (
+    MachineEvent,
+    MachineEventTracker,
+)
+from custom_components.sagecoffee.notifications import _message
 
 from .conftest import MOCK_AUTH0_SUB, MOCK_REFRESH_TOKEN, MOCK_SERIAL
 
@@ -300,3 +306,70 @@ async def test_repair_issues_go_when_the_integration_is_unloaded(
     await hass.async_block_till_done()
 
     assert issues.async_get_issue(DOMAIN, f"remote_power_off_{MOCK_SERIAL}") is None
+
+
+def ready_after(freezer: FrozenDateTimeFactory, *steps: tuple[dict[str, Any], int]) -> float | None:
+    """Feed reports, each after a wait in seconds, and return the ready event's warm-up time."""
+    tracker = MachineEventTracker()
+    found: list[float | None] = []
+    for state, wait in steps:
+        freezer.tick(timedelta(seconds=wait))
+        found += [e.warm_up_seconds for e in tracker.update("X", state) if e.type == "ready"]
+    assert len(found) == 1
+    return found[0]
+
+
+def test_ready_says_how_long_the_warm_up_took(freezer: FrozenDateTimeFactory) -> None:
+    assert ready_after(
+        freezer, (stored("asleep"), 0), (stored("warming"), 5), (stored("ready"), 270)
+    ) == 270
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        # Watching began in the middle of the warm-up: its start is unknown.
+        ((stored("warming"), 0), (stored("ready"), 60)),
+        # Off the cloud in the middle: when it became ready is unknown.
+        ((stored("asleep"), 0), (stored("warming"), 5), (stored("offline"), 30), (stored("ready"), 90)),
+        # A hot machine can skip warming altogether.
+        ((stored("asleep"), 0), (stored("ready"), 5)),
+    ],
+)
+def test_ready_has_no_warm_up_time_when_it_was_not_measured(
+    freezer: FrozenDateTimeFactory, steps: tuple[tuple[dict[str, Any], int], ...]
+) -> None:
+    assert ready_after(freezer, *steps) is None
+
+
+async def test_the_ready_notification_includes_the_warm_up_time(
+    hass: HomeAssistant, mock_client: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id=MOCK_AUTH0_SUB,
+        data={CONF_REFRESH_TOKEN: MOCK_REFRESH_TOKEN, CONF_BRAND: MACHINE_TYPE_SAGE},
+        options={CONF_NOTIFY_TARGETS: ["mobile_app_phone"], CONF_NOTIFY_EVENTS: ["ready"]},
+    )
+    entry.add_to_hass(hass)
+    queue = await setup_with_stream(hass, mock_client, entry)
+
+    await push(hass, queue, report("warming"))
+    freezer.tick(timedelta(minutes=4, seconds=30))
+    await push(hass, queue, report("ready"))
+
+    assert [call.data["message"] for call in calls] == ["Ready to brew. Heated up in 4 min 30 s."]
+    entity_id = er.async_get(hass).async_get_entity_id("event", DOMAIN, f"{MOCK_SERIAL}_event")
+    assert hass.states.get(entity_id).attributes["warm_up_seconds"] == 270
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [(45, "45 s"), (60, "1 min"), (270, "4 min 30 s"), (269.6, "4 min 30 s")],
+)
+def test_warm_up_time_is_written_in_minutes_and_seconds(seconds: float, text: str) -> None:
+    assert _message(MachineEvent("ready", warm_up_seconds=seconds)) == (
+        f"Ready to brew. Heated up in {text}."
+    )
