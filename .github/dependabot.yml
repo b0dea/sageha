@@ -1,0 +1,26 @@
+# One grouped pull request a week per entry for minor and patch updates; a major opens on its
+# own. A release must be 7 days old first, which is the guard against a freshly published
+# bad version. Security fixes ignore the schedule and the cooldown.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
