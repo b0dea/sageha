@@ -2,6 +2,6 @@ pytest-homeassistant-custom-component
 # Held: habluetooth 10.0.1 lacks an attribute that the Bluetooth fixtures of
 # pytest-homeassistant-custom-component 0.13.375 patch, so every test errors at setup.
 # 7.3.0 is the version the suite last passed with. Lift when the test plugin supports a newer one.
-habluetooth==7.3.0
+habluetooth==9.0.0
 pytest-cov
 sagecoffee @ git+https://github.com/b0dea/sagecoffee@22b53d3b0bcaf00997bc1fa1ee3ba3bfe7c64d79
